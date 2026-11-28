@@ -58,6 +58,11 @@ h1,h2,h3{font-family:'DM Serif Display',Georgia,serif;font-weight:400}
 .hero h1{font-size:32px;letter-spacing:-.3px}
 .hero p{font-size:15px;color:var(--text2);margin-top:8px;max-width:100%;line-height:1.7}
 .hero p strong{color:var(--teal);font-weight:600}
+.forecast-status{font-size:12px;color:var(--text2);margin:12px 0 8px;line-height:1.7}
+.hero .forecast-note{font-size:11px;color:var(--text2);margin-top:8px}
+.dg>.data-status{grid-column:1/-1;padding:0}
+.data-status{font-size:11px;color:var(--text2);padding:0 16px 8px}
+.ts.past{opacity:.65}
 .live-b{display:inline-flex;align-items:center;gap:6px;margin-top:12px;font-size:13px;color:var(--teal);font-weight:500}
 .live-d{width:8px;height:8px;background:var(--grn);border-radius:50%;animation:pls 2s ease-in-out infinite}
 @keyframes pls{0%,100%{opacity:1}50%{opacity:.4}}
@@ -318,8 +323,14 @@ h1,h2,h3{font-family:'DM Serif Display',Georgia,serif;font-weight:400}
   <div class="hp" id="hp">
     <section class="hero">
       <h1>Auckland SUP Conditions</h1>
-      <p>Live wind, tide, swell and conservative safety-first paddling forecasts for the next 5 days for <strong>beginners</strong> across Auckland's best paddleboarding spots.</p>
-      <div class="live-b"><span class="live-d"></span> Live · updated <span id="liveT"></span></div>
+      <p>Wind and wave forecasts, local tide guidance and conservative paddling assessments for the next 5 days for <strong>beginners</strong> across Auckland's best paddleboarding spots.</p>
+      <div class="forecast-status" role="status" aria-live="polite">
+        <div id="weatherStatus">Weather: awaiting forecast</div>
+        <div id="marineStatus">Marine: awaiting forecast</div>
+        <div id="refreshStatus"></div>
+      </div>
+      <button class="sp" id="retryForecast" onclick="refreshForecasts()">Refresh forecasts</button>
+      <p class="forecast-note">Times show successful retrieval in Auckland time, not model issue time. Data older than 30 minutes is marked stale. Tide guidance is static; check official tides and Safeswim before paddling.</p>
     </section>
     <div class="dn"><div class="dn-c">⚠️ <strong>Safeswim data not available.</strong> Always check <a href="https://safeswim.org.nz" target="_blank">safeswim.org.nz</a> before entering the water — especially after rainfall. Ratings below do not include water quality.</div></div>
     <div class="dtw"><div class="dts" id="hDT"></div></div>
@@ -335,7 +346,7 @@ h1,h2,h3{font-family:'DM Serif Display',Georgia,serif;font-weight:400}
       <span class="sb-l">↕ Sort</span>
       <button class="sp act" onclick="setSort('best')" id="s-best">Safest first</button>
       <button class="sp" onclick="setSort('wind')" id="s-wind">Lightest wind</button>
-      <button class="sp" onclick="setSort('swell')" id="s-swell">Lowest swell</button>
+      <button class="sp" onclick="setSort('swell')" id="s-swell">Lowest waves</button>
       <button class="sp" onclick="setSort('calm')" id="s-calm">Calmest overall</button>
     </div></div>
     <div class="sw"><div class="sc"><span class="si">🔍</span><input class="sinp" type="text" id="sBar" placeholder="Search spots..." oninput="doFilter()"></div></div>
@@ -354,7 +365,7 @@ h1,h2,h3{font-family:'DM Serif Display',Georgia,serif;font-weight:400}
       <div class="dts" id="dDT" style="margin-bottom:18px"></div>
       <div class="ds" id="dSum"></div>
       <div class="dg" id="dMet"></div>
-      <div class="fs"><h3>🕐 Hourly Forecast — Conservative Assessment</h3><div class="ftw"><table class="ft"><thead><tr><th>Time</th><th>Wind</th><th>Gusts</th><th>Dir</th><th>Swell</th><th>Period</th><th>Rain</th><th>Temp</th><th>Water</th><th>Vis</th><th>Rating</th><th>Limiting Factor</th></tr></thead><tbody id="fB"></tbody></table></div></div>
+      <div class="fs"><h3>🕐 Hourly Forecast — Conservative Assessment</h3><div class="ftw"><table class="ft"><thead><tr><th>Time</th><th>Wind</th><th>Gusts</th><th>Dir</th><th>Waves</th><th>Period</th><th>Rain</th><th>Temp</th><th>Water</th><th>Vis</th><th>Rating</th><th>Limiting Factor</th></tr></thead><tbody id="fB"></tbody></table></div></div>
       <div class="tc" id="tC"></div>
     </div>
   </div>
@@ -614,9 +625,10 @@ function rateSlot(w,g,sh,sp,precip,precipProb,wcode,vis,exposed,isLake,dayRainTo
   var result=rateAvailableSlot.apply(null,arguments);
   result.dataComplete=missing.length===0;
   if(missing.length){
+    var knownGood=result.rating==='GOOD';
     result.rating=result.rating==='AVOID'?'AVOID':'CAUTION';
     result.confidence='Low';
-    result.factors=['Data unavailable: '+missing.join(', ')+'. Safety cannot be fully assessed — check another forecast before paddling.'].concat(result.rating==='AVOID'?result.factors:result.factors.filter(function(f){return !/ideal|minimal swell|small swell|Acceptable sheltered/.test(f)}));
+    result.factors=['Data unavailable or stale: '+missing.join(', ')+'. Safety cannot be fully assessed — check another forecast before paddling.'].concat(knownGood?[]:result.factors);
   }
   return result;
 }
@@ -739,124 +751,140 @@ function rateAvailableSlot(w,g,sh,sp,precip,precipProb,wcode,vis,exposed,isLake,
   return{rating:'CAUTION',factors:['Marginal or uncertain — check live conditions'],confidence:'Low'}
 }
 
-function buildDaySummary(slots){
-  var ratings=slots.map(function(s){return s.rating});
-  var goodC=ratings.filter(function(r){return r==='GOOD'}).length;
-  var avoidC=ratings.filter(function(r){return r==='AVOID'}).length;
-  var cautionC=ratings.filter(function(r){return r==='CAUTION'}).length;
-  var primeGood=(ratings[1]==='GOOD'||ratings[2]==='GOOD'||ratings[3]==='GOOD');
-  var dayRating,dayDesc,bestWindow='No reliable window',confidence;
+// Compare Auckland wall-clock timestamps from the API, never browser-local dates
+// or day*24 offsets. Calendar arithmetic remains correct across DST changes.
+var NZ_ZONE='Pacific/Auckland';
+var nzFormatter=new Intl.DateTimeFormat('en-NZ',{timeZone:NZ_ZONE,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+function nzStamp(now){
+  var p={};nzFormatter.formatToParts(new Date(now==null?Date.now():now)).forEach(function(v){p[v.type]=v.value});
+  return p.year+'-'+p.month+'-'+p.day+'T'+p.hour+':'+p.minute+':'+p.second;
+}
+function forecastDate(day,now){
+  var today=nzStamp(now).slice(0,10),d=new Date(today+'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate()+day);return d.toISOString().slice(0,10);
+}
+function forecastKey(date,h){return date+'T'+String(h).padStart(2,'0')+':00'}
+function isUpcoming(slot,now){return slot.timestamp+':00'>=nzStamp(now)}
+function hourLabel(h){return(h%12||12)+(h<12?'am':'pm')}
+// Midnight conversion is used only for counting hours in a rainfall day (23/24/25).
+function nzMidnight(date){
+  var target=Date.parse(date+'T00:00:00Z'),guess=target;
+  for(var i=0;i<3;i++)guess+=target-Date.parse(nzStamp(guess)+'Z');
+  return guess;
+}
+function shiftedDate(date,days){var d=new Date(date+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10)}
 
-  function goodTimes(){
-    var gt=[];slots.forEach(function(s){if(s.rating==='GOOD')gt.push(s.time)});
-    return gt;
-  }
-
-  if(goodC>=3&&primeGood){
-    var gt=goodTimes();
-    dayRating='GOOD';
-    confidence='High';
-    bestWindow=gt[0]+'–'+gt[gt.length-1];
-    dayDesc='Good conditions '+bestWindow+'.';
-  }
-  else if(goodC>=2){
-    var gt2=goodTimes();
-    dayRating='CAUTION';
-    confidence=avoidC>=2?'Medium':'Medium';
-    bestWindow=gt2.join('–');
-    if(gt2[0]==='6am'||gt2[0]==='9am'){
-      dayDesc='Good early only. Conditions become less favourable later.';
-    }else{
-      dayDesc='Usable short window. Check conditions outside this period.';
-    }
-  }
-  else if(goodC===1){
-    var gi=ratings.indexOf('GOOD');
-    dayRating=avoidC>=3?'AVOID':'CAUTION';
-    confidence=avoidC>=3?'Medium':'Medium';
-    bestWindow=slots[gi].time+' only';
-    dayDesc=avoidC>=3?'Only a brief usable window; mostly unsuitable.':'Good at '+slots[gi].time+' only. Very short window.';
-  }
-  else if(avoidC>=4){
-    dayRating='AVOID';
-    dayDesc='No sensible beginner window.';
-    confidence='High';
-  }
-  else if(avoidC>=2){
-    dayRating='CAUTION';
-    dayDesc='Mixed conditions with some unsuitable periods. Sheltered spots only.';
-    bestWindow='Use judgement';
-    confidence='Medium';
-  }
-  else if(cautionC>=3){
-    dayRating='CAUTION';
-    dayDesc='Marginal throughout — experienced paddlers or sheltered spots only.';
-    bestWindow='Marginal throughout';
-    confidence='Medium';
-  }
-  else{
-    dayRating='CAUTION';
-    dayDesc='Mixed and uncertain conditions.';
-    bestWindow='Check live conditions';
-    confidence='Low';
-  }
-
-  var incomplete=slots.some(function(s){return s.dataComplete===false});
-  if(incomplete){
-    if(dayRating==='GOOD')dayRating='CAUTION';
-    confidence='Low';
-    dayDesc='Forecast data unavailable for some or all periods. Safety cannot be fully assessed.';
-    if(!goodC)bestWindow='No reliable window — data unavailable';
-  }
+function buildDaySummary(slots,now){
+  var remaining=slots.filter(function(s){return isUpcoming(s,now)}),runs=[],run=[];
+  function finish(){if(run.length)runs.push(run);run=[]}
+  remaining.forEach(function(s){
+    if(s.rating!=='GOOD'||!s.dataComplete){finish();return}
+    var prev=run[run.length-1];
+    if(prev&&(prev.timestamp.slice(0,10)!==s.timestamp.slice(0,10)||s.h!==prev.h+1))finish();
+    run.push(s);
+  });finish();
+  runs.sort(function(a,b){return b.length-a.length||a[0].h-b[0].h});
+  var best=runs[0]||[],goodC=remaining.filter(function(s){return s.rating==='GOOD'&&s.dataComplete}).length;
+  var avoidC=remaining.filter(function(s){return s.rating==='AVOID'}).length;
+  var incomplete=remaining.some(function(s){return !s.dataComplete}),dayRating='CAUTION',confidence='Medium',dayDesc;
+  var bestWindow=best.length>1?best[0].time+'–'+best[best.length-1].time:best.length?best[0].time+' only':'No reliable window';
+  if(!remaining.length){dayDesc='No forecast periods remain today.';confidence='Low'}
+  else if(avoidC>=Math.ceil(remaining.length*0.6)){dayRating='AVOID';dayDesc='Mostly unsuitable during the remaining forecast periods.'}
+  else if(!incomplete&&best.length>=2&&goodC>=Math.ceil(remaining.length*0.6)){
+    dayRating='GOOD';confidence=remaining.every(function(s){return s.confidence==='High'})?'High':'Medium';dayDesc='Best consecutive forecast window: '+bestWindow+'.';
+  }else if(best.length>1){dayDesc='A limited favourable window: '+bestWindow+'. Check conditions outside this period.'}
+  else if(best.length){dayDesc='Only an isolated favourable forecast at '+best[0].time+'; no continuous window.'}
+  else{dayDesc='No consecutive favourable forecast window. Check another forecast before paddling.'}
+  if(incomplete){confidence='Low';dayDesc='Forecast data incomplete or stale. Safety cannot be fully assessed.';if(!goodC)bestWindow='No reliable window — data unavailable'}
   var allFactors=[],seen={};
-  slots.forEach(function(s){s.factors.forEach(function(f){if(!seen[f]){seen[f]=true;allFactors.push(f)}})});
-  return{dayRating:dayRating,dayDesc:dayDesc,bestWindow:bestWindow,confidence:confidence,allFactors:allFactors}
+  remaining.forEach(function(s){s.factors.forEach(function(f){if(!seen[f]){seen[f]=true;allFactors.push(f)}})});
+  return{dayRating:dayRating,dayDesc:dayDesc,bestWindow:bestWindow,confidence:confidence,allFactors:allFactors,windowLength:best.length,hasRemaining:remaining.length>0,dataComplete:remaining.length>0&&!incomplete};
 }
 
-
-
-var TH=[6,9,12,15,18],wCache={},mCache={},ready=false;
-function wURL(lat,lng){return'https://api.open-meteo.com/v1/forecast?latitude='+lat+'&longitude='+lng+'&hourly=temperature_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code,precipitation_probability,precipitation,cloud_cover,visibility&wind_speed_unit=kn&timezone=Pacific%2FAuckland&forecast_days=5'}
-function mURL(lat,lng){return'https://marine-api.open-meteo.com/v1/marine?latitude='+lat+'&longitude='+lng+'&hourly=wave_height,wave_direction,wave_period,swell_wave_height,swell_wave_period,sea_surface_temperature&timezone=Pacific%2FAuckland&forecast_days=5'}
-function extract(hr,day,keys){return TH.map(function(h){var i=day*24+h,o={};keys.forEach(function(k){o[k]=hr[k]?hr[k][i]:null});return o})}
-function calcDayRain(hr,day){var s=day*24,e=Math.min(s+24,(hr.precipitation||[]).length),t=0;for(var i=s;i<e;i++)t+=(hr.precipitation&&hr.precipitation[i])||0;return t}
-function calcPrevDayRain(hr,day){return day===0?0:calcDayRain(hr,day-1)}
-
+var TH=[6,9,12,15,18],WINDOW_HOURS=Array.from({length:13},function(_,i){return i+6});
+var wCache={},mCache={},wMeta={},mMeta={},ready=false,refreshPromise=null;
+var FORECAST_MAX_AGE_MS=30*60*1000,FETCH_TIMEOUT_MS=12000;
+// Extra weather days cover complete rainfall dates at both DST boundaries.
+function wURL(lat,lng){return'https://api.open-meteo.com/v1/forecast?latitude='+lat+'&longitude='+lng+'&hourly=temperature_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code,precipitation_probability,precipitation,cloud_cover,visibility&wind_speed_unit=kn&timezone=Pacific%2FAuckland&timeformat=unixtime&forecast_days=6&past_days=2'}
+function mURL(lat,lng){return'https://marine-api.open-meteo.com/v1/marine?latitude='+lat+'&longitude='+lng+'&hourly=wave_height,wave_direction,wave_period,swell_wave_height,swell_wave_period,sea_surface_temperature&timezone=Pacific%2FAuckland&timeformat=unixtime&forecast_days=5'}
+function extract(hr,date,keys,hours){
+  return(hours||TH).map(function(h){
+    var key=forecastKey(date,h),i=hr.time.indexOf(key),o={};
+    // Ambiguous duplicate timestamps cannot support a safety rating.
+    if(i!==hr.time.lastIndexOf(key))i=-1;
+    keys.forEach(function(k){o[k]=i>=0&&Array.isArray(hr[k])?hr[k][i]:null});return o;
+  });
+}
+function calcDayRain(hr,date){
+  var count=0,total=0,valid=true;
+  hr.time.forEach(function(t,i){if(t.slice(0,10)!==date)return;count++;var v=measurement(hr.precipitation&&hr.precipitation[i]);if(v==null)valid=false;else total+=v});
+  var expected=(nzMidnight(shiftedDate(date,1))-nzMidnight(date))/3600000;
+  return{total:total,complete:valid&&count===expected};
+}
+function sourceState(cache,meta,si,now){
+  if(!cache[si]||!meta[si]||meta[si].fetchedAt==null)return'Unavailable';
+  var age=(now==null?Date.now():now)-meta[si].fetchedAt;
+  return age<0||age>=FORECAST_MAX_AGE_MS?'Stale':'Available';
+}
 async function fetchForecast(url){
-  var response=await fetch(url);
-  if(!response.ok)throw new Error('Forecast HTTP '+response.status);
-  var data=await response.json();
-  if(!data||!data.hourly||!Array.isArray(data.hourly.time))throw new Error('Invalid forecast response');
-  return data;
+  var controller=new AbortController(),timer;
+  // The race also bounds a stalled JSON body, not only receipt of HTTP headers.
+  try{
+    return await Promise.race([
+      (async function(){
+        var response=await fetch(url,{signal:controller.signal});
+        if(!response.ok)throw new Error('Forecast HTTP '+response.status);
+        var data=await response.json(),times=data&&data.hourly&&data.hourly.time;
+        if(!data||data.error||!Array.isArray(times)||!times.length||!times.every(function(t){return typeof t==='number'&&Number.isFinite(t)&&t>0&&t<8640000000000}))throw new Error('Invalid forecast response');
+        // ISO responses use a fixed offset across DST transitions. Request Unix
+        // instants and resolve each one in Auckland before matching local hours.
+        return Object.assign({},data,{hourly:Object.assign({},data.hourly,{time:times.map(function(t){return nzStamp(t*1000).slice(0,16)})})});
+      })(),
+      new Promise(function(_,reject){timer=setTimeout(function(){controller.abort();reject(new Error('Forecast request timed out'))},FETCH_TIMEOUT_MS)})
+    ]);
+  }finally{clearTimeout(timer)}
 }
-async function fetchAll(){
+function fetchAll(){
+  if(refreshPromise)return refreshPromise;
   var p=[];
+  function retrieve(url,cache,meta,i){
+    return fetchForecast(url).then(function(data){cache[i]=data;meta[i]={fetchedAt:Date.now(),error:false}}).catch(function(){cache[i]=null;meta[i]={fetchedAt:meta[i]?meta[i].fetchedAt:null,error:true}});
+  }
   SPOTS.forEach(function(s,i){
-    p.push(fetchForecast(wURL(s.lat,s.lng)).then(function(d){wCache[i]=d}).catch(function(){wCache[i]=null}));
-    if(!s.lake)p.push(fetchForecast(mURL(s.lat,s.lng)).then(function(d){mCache[i]=d}).catch(function(){mCache[i]=null}));
+    p.push(retrieve(wURL(s.lat,s.lng),wCache,wMeta,i));
+    if(!s.lake)p.push(retrieve(mURL(s.lat,s.lng),mCache,mMeta,i));
   });
-  await Promise.allSettled(p);ready=true;
+  refreshPromise=Promise.allSettled(p).then(function(){ready=true}).finally(function(){refreshPromise=null;uTime()});
+  uTime();return refreshPromise;
 }
-
-function getForecast(si,day){
-  var w=wCache[si],m=mCache[si],s=SPOTS[si];
-  if(!w||!w.hourly)return null;
-  var wS=extract(w.hourly,day,['temperature_2m','wind_speed_10m','wind_direction_10m','wind_gusts_10m','weather_code','precipitation_probability','precipitation','cloud_cover','visibility']);
-  var mS=(!s.lake&&m&&m.hourly)?extract(m.hourly,day,['wave_height','wave_period','swell_wave_height','sea_surface_temperature']):null;
-  var dr=calcDayRain(w.hourly,day),pr=calcPrevDayRain(w.hourly,day),er=dr+(pr*0.3);
-  return TH.map(function(h,ti){
-    var ws=measurement(wS[ti].wind_speed_10m),gs=measurement(wS[ti].wind_gusts_10m),tmp=Math.round(wS[ti].temperature_2m||0);
-    var wdir=measurement(wS[ti].wind_direction_10m),wc=measurement(wS[ti].weather_code),pp=wS[ti].precipitation_probability||0;
-    var prcp=wS[ti].precipitation||0,cc=wS[ti].cloud_cover,vis=wS[ti].visibility;
-    var sh=s.lake?0:measurement(mS&&mS[ti]?mS[ti].wave_height:null);
-    var swH=s.lake?0:measurement(mS&&mS[ti]?mS[ti].swell_wave_height:null);
-    var wavP=s.lake?0:measurement(mS&&mS[ti]?mS[ti].wave_period:null);
-    var sst=s.lake?null:(mS&&mS[ti]?mS[ti].sea_surface_temperature:null);
+function refreshForecasts(){var pending=fetchAll();renderCurrentPage();return pending.then(renderCurrentPage)}
+function getForecast(si,day,hours,now){
+  var w=wCache[si],m=mCache[si],s=SPOTS[si],date=forecastDate(day,now),sampleHours=hours||TH;
+  if(!w||!w.hourly||!Array.isArray(w.hourly.time))return null;
+  var wS=extract(w.hourly,date,['temperature_2m','wind_speed_10m','wind_direction_10m','wind_gusts_10m','weather_code','precipitation_probability','precipitation','cloud_cover','visibility'],sampleHours);
+  var mS=(!s.lake&&m&&m.hourly&&Array.isArray(m.hourly.time))?extract(m.hourly,date,['wave_height','wave_period','swell_wave_height','sea_surface_temperature'],sampleHours):null;
+  var dr=calcDayRain(w.hourly,date),pr=calcDayRain(w.hourly,shiftedDate(date,-1)),er=dr.total+(pr.total*0.3);
+  var weatherState=sourceState(wCache,wMeta,si,now),marineState=s.lake?'Not required':sourceState(mCache,mMeta,si,now);
+  return sampleHours.map(function(h,ti){
+    var sample=wS[ti],ws=measurement(sample.wind_speed_10m),gs=measurement(sample.wind_gusts_10m);
+    var tmp=typeof sample.temperature_2m==='number'&&Number.isFinite(sample.temperature_2m)?Math.round(sample.temperature_2m):null;
+    var wdir=measurement(sample.wind_direction_10m),wc=measurement(sample.weather_code),pp=measurement(sample.precipitation_probability);
+    if(wdir>360)wdir=null;if(pp>100)pp=null;if(WMO[wc]==null)wc=null;
+    var prcp=measurement(sample.precipitation),cc=measurement(sample.cloud_cover),vis=measurement(sample.visibility);
+    var sh=s.lake?0:measurement(mS?mS[ti].wave_height:null),swH=s.lake?0:measurement(mS?mS[ti].swell_wave_height:null),wavP=s.lake?0:measurement(mS?mS[ti].wave_period:null);
+    var sst=s.lake?null:(mS?mS[ti].sea_surface_temperature:null);
+    var missing=[];
+    [[wdir,'wind direction'],[wc,'weather code'],[prcp,'precipitation'],[pp,'rain probability'],[vis,'visibility'],[tmp,'air temperature']].forEach(function(item){if(item[0]==null)missing.push(item[1])});
+    if(!dr.complete||!pr.complete)missing.push('daily rainfall');
+    if(weatherState!=='Available')missing.push('weather data '+weatherState.toLowerCase());
+    if(!s.lake&&marineState!=='Available')missing.push('marine data '+marineState.toLowerCase());
     var windCtx=windContextForSpot(s,wdir);
-    var a=rateSlot(ws,gs,sh,wavP,prcp,pp,wc,vis,s.exposed,s.lake,er,tmp,sst,windCtx,skillLevel,(wdir==null?['wind direction']:[]).concat(wc==null?['weather code']:[]));
-    return{time:['6am','9am','12pm','3pm','6pm'][ti],h:h,ws:ktRound(ws),gs:ktRound(gs),sh:sh==null?null:parseFloat(sh.toFixed(1)),swH:swH==null?null:parseFloat(swH.toFixed(1)),sp:wavP==null?null:Math.round(wavP),tmp:tmp,wdir:wdir,dirStr:dir16(wdir),windType:windCtx.type,windLabel:windCtx.label,wc:wc,wcDesc:WMO[wc]||'Unknown',pp:pp,prcp:parseFloat(prcp.toFixed(1)),cc:cc,vis:vis,sst:sst!=null?Math.round(sst):null,rating:a.rating,factors:a.factors,confidence:a.confidence,dataComplete:a.dataComplete}
+    var a=rateSlot(ws,gs,sh,wavP,prcp,pp,wc,vis,s.exposed,s.lake,er,tmp,sst,windCtx,skillLevel,missing);
+    var dataStatus=a.dataComplete?'Complete':weatherState==='Stale'||marineState==='Stale'?'Stale':'Partial';
+    return{time:hourLabel(h),timestamp:forecastKey(date,h),h:h,ws:ktRound(ws),gs:ktRound(gs),sh:sh==null?null:parseFloat(sh.toFixed(1)),swH:swH==null?null:parseFloat(swH.toFixed(1)),sp:wavP==null?null:Math.round(wavP),tmp:tmp,wdir:wdir,dirStr:dir16(wdir),windType:wdir==null?'unavailable':windCtx.type,windLabel:windCtx.label,wc:wc,wcDesc:WMO[wc]||'Unknown',pp:pp,prcp:prcp==null?null:parseFloat(prcp.toFixed(1)),cc:cc,vis:vis,sst:typeof sst==='number'&&Number.isFinite(sst)?Math.round(sst):null,rating:a.rating,factors:a.factors,confidence:a.confidence,dataComplete:a.dataComplete,dataStatus:dataStatus};
   });
 }
+function dayAssessment(si,day,now){var fc=getForecast(si,day,WINDOW_HOURS,now);return fc?buildDaySummary(fc,now):null}
 
 var favs=JSON.parse(localStorage.getItem('sup-favs')||'[]');
 function isFav(id){return favs.indexOf(id)!==-1}
@@ -882,7 +910,7 @@ function navTo(pg){
   window.scrollTo({top:0,behavior:'smooth'});
 }
 function renderCurrentPage(){
-  syncSkillButtons();
+  uTime();syncSkillButtons();
   if(activePage==='home'){if(cur!==null)renderDetail();else renderHome()}
   else if(activePage==='favs')renderFavs();
 }
@@ -900,12 +928,37 @@ function syncSkillButtons(){
 }
 
 function dayLabels(){
-  var r=[],n=new Date(),dn=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],mn=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  for(var i=0;i<5;i++){var x=new Date(n);x.setDate(x.getDate()+i);r.push({l:i===0?'Today':i===1?'Tomorrow':dn[x.getDay()],d:x.getDate()+' '+mn[x.getMonth()]})}return r;
+  var dn=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],mn=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return Array.from({length:5},function(_,i){var d=new Date(forecastDate(i)+'T12:00:00Z');return{l:i===0?'Today':i===1?'Tomorrow':dn[d.getUTCDay()],d:d.getUTCDate()+' '+mn[d.getUTCMonth()]}});
 }
 function rDT(id,act,fn){var el=document.getElementById(id);if(!el)return;el.innerHTML=dayLabels().map(function(d,i){return'<button class="dt '+(i===act?'act':'')+'" onclick="'+fn+'('+i+')"><span class="td">'+d.l+'</span><span class="dd">'+d.d+'</span></button>'}).join('')}
-function uTime(){var n=new Date(),h=n.getHours(),m=String(n.getMinutes()).padStart(2,'0');var el=document.getElementById('liveT');if(el)el.textContent=(h>12?h-12:h||12)+':'+m+' '+(h>=12?'pm':'am')}
-function spotScore(si){var fc=getForecast(si,hDay);if(!fc)return Infinity;var wt=[1,1.5,2,2,1];return fc.reduce(function(s,f,i){var v=!f.dataComplete?150:f.rating==='AVOID'?100:f.rating==='CAUTION'?50:0;return s+v*wt[i]},0)}
+function retrievalTime(value){return new Intl.DateTimeFormat('en-NZ',{timeZone:NZ_ZONE,day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}).format(new Date(value))}
+function sourceSummary(name,cache,meta,indices){
+  if(!indices.length)return name+': not required';
+  var available=indices.filter(function(i){return sourceState(cache,meta,i)==='Available'}).length;
+  var stale=indices.filter(function(i){return sourceState(cache,meta,i)==='Stale'}).length;
+  var times=indices.filter(function(i){return meta[i]&&meta[i].fetchedAt!=null}).map(function(i){return meta[i].fetchedAt});
+  return name+': '+available+'/'+indices.length+' locations available'+(stale?' · '+stale+' stale':'')+(times.length?' · oldest last success '+retrievalTime(Math.min.apply(null,times)):' · no successful retrieval');
+}
+function uTime(){
+  var all=SPOTS.map(function(_,i){return i}),coast=all.filter(function(i){return !SPOTS[i].lake});
+  var weather=document.getElementById('weatherStatus'),marine=document.getElementById('marineStatus'),status=document.getElementById('refreshStatus'),button=document.getElementById('retryForecast');
+  if(weather)weather.textContent=sourceSummary('Weather',wCache,wMeta,all);
+  if(marine)marine.textContent=sourceSummary('Marine',mCache,mMeta,coast);
+  if(status)status.textContent=refreshPromise?'Refreshing forecasts…':'Automatic refresh every 15 minutes';
+  if(button){button.disabled=!!refreshPromise;button.textContent=refreshPromise?'Refreshing…':'Refresh forecasts'}
+}
+function spotScore(si,day){
+  var fc=getForecast(si,day==null?hDay:day,WINDOW_HOURS);if(!fc)return Infinity;
+  var remaining=fc.filter(function(f){return isUpcoming(f)});if(!remaining.length)return Infinity;
+  return remaining.reduce(function(sum,f){return sum+(!f.dataComplete?150:f.rating==='AVOID'?100:f.rating==='CAUTION'?50:0)},0)/remaining.length;
+}
+function topPick(items,day){
+  var candidates=items.map(function(it){return{item:it,summary:dayAssessment(it.i,day),score:spotScore(it.i,day)}}).filter(function(c){return c.summary&&c.summary.dataComplete&&c.summary.windowLength>=2&&c.summary.dayRating!=='AVOID'});
+  candidates.sort(function(a,b){return a.score-b.score||b.summary.windowLength-a.summary.windowLength||a.item.i-b.item.i});
+  return candidates[0]||null;
+}
+function defaultSlot(fcs){var i=fcs.findIndex(function(f){return isUpcoming(f)});return i<0?fcs.length-1:i}
 
 function sorted(){
   var items=SPOTS.map(function(s,i){return{s:s,i:i}}).filter(function(it){return!sq||it.s.n.toLowerCase().includes(sq)||it.s.t.toLowerCase().includes(sq)});
@@ -917,24 +970,25 @@ function sorted(){
 }
 
 function buildCardHTML(spot,si,dayIdx,tsOverride,context){
-  var ts=tsOverride!=null?tsOverride:2;
   var fcs=getForecast(si,dayIdx);
+  var ts=tsOverride!=null?tsOverride:(fcs?defaultSlot(fcs):0);
   if(!fcs)return'<div class="cd"><div style="padding:20px;text-align:center;color:var(--text3)">'+spot.n+': '+(ready?'Forecast unavailable — check another forecast before paddling.':'Loading…')+'</div></div>';
   var fc=fcs[ts];
   return'<div class="cd" onclick="openSpot('+si+')">'+
     '<div class="cd-h"><div><div class="cd-n">'+spot.n+'</div><div class="cd-t">'+spot.t+(spot.exposed?' · ⚡ Exposed':'')+'</div></div>'+favHeart(spot.id)+'</div>'+
-    '<div class="rt"><span class="rt-dot '+fc.rating+'"></span><span class="rt-txt '+fc.rating+'">'+fc.rating+'</span><span style="font-size:12px;color:var(--text3);margin-left:4px">at '+fc.time+'</span></div>'+
+    '<div class="rt"><span class="rt-dot '+fc.rating+'"></span><span class="rt-txt '+fc.rating+'">'+(isUpcoming(fc)?fc.rating:'Past · '+fc.rating)+'</span><span style="font-size:12px;color:var(--text3);margin-left:4px">at '+fc.time+'</span></div>'+
     '<div class="rt-why">'+(fc.factors[0]||'Conditions acceptable')+'</div>'+
+    '<div class="data-status">Data: '+fc.dataStatus+' · '+(isUpcoming(fc)?'Upcoming forecast':'Past forecast')+'</div>'+
     '<div class="wx-line"><span class="wx-pill '+fc.windType+'">🧭 '+fc.dirStr+' · '+fc.windType+'</span><span class="wx-pill '+tideAdviceForSpot(spot).css+'">🌊 '+tideAdviceForSpot(spot).best+'</span></div>'+
     '<div class="cd-m">'+
       '<div class="m"><div class="m-i">WIND</div><div class="m-v '+(fc.ws>10?'danger':fc.ws>8?'warn':'')+'">'+metric(fc.ws,' kt')+'</div></div>'+
       '<div class="m"><div class="m-i">GUSTS</div><div class="m-v '+(fc.gs>15?'danger':fc.gs>11?'warn':'')+'">'+metric(fc.gs,' kt')+'</div></div>'+
-      '<div class="m"><div class="m-i">SWELL</div><div class="m-v">'+(spot.lake?'Flat':metric(fc.sh,'m'))+'</div></div>'+
+      '<div class="m"><div class="m-i">WAVES</div><div class="m-v">'+(spot.lake?'Flat':metric(fc.sh,'m'))+'</div></div>'+
     '</div>'+
     '<div class="tb" onclick="event.stopPropagation()">'+
       fcs.map(function(f,ti){
         var isAct=(ti===ts);var bgC=f.rating==='GOOD'?'bg-g':f.rating==='CAUTION'?'bg-c':'bg-a';
-        return'<div class="ts '+(isAct?'act '+f.rating:bgC)+'" onclick="event.stopPropagation();'+(context==='favs'?'selFT':'selCT')+'('+si+','+ti+')"><span class="ts-t">'+f.time.toUpperCase()+'</span><span class="ts-w">'+metric(f.ws,' kt')+'</span><span class="ts-d">'+f.rating+'</span></div>';
+        return'<div class="ts '+(isAct?'act '+f.rating:bgC)+(isUpcoming(f)?'':' past')+'" onclick="event.stopPropagation();'+(context==='favs'?'selFT':'selCT')+'('+si+','+ti+')"><span class="ts-t">'+f.time.toUpperCase()+'</span><span class="ts-w">'+metric(f.ws,' kt')+'</span><span class="ts-d">'+(isUpcoming(f)?f.rating:'Past · '+f.rating)+'</span></div>';
       }).join('')+
     '</div></div>';
 }
@@ -947,39 +1001,34 @@ function renderHome(){
   document.getElementById('sCnt').textContent=items.length+' spot'+(items.length!==1?'s':'');
   if(!items.length){g.innerHTML='';nr.style.display='block';document.getElementById('tpW').innerHTML='';return}
   nr.style.display='none';
-  var best=items[0],bfc=getForecast(best.i,hDay);
-  document.getElementById('tpW').innerHTML='<div class="dn-c" role="status">Forecast unavailable — check another forecast before paddling.</div>';
-  if(bfc){
-    var ds=buildDaySummary(bfc),dl=dayLabels()[hDay];
-    if(bfc.some(function(f){return !f.dataComplete})){
-      document.getElementById('tpW').innerHTML='<div class="dn-c" role="status">Forecast data unavailable. No reliable top pick — check another forecast before paddling.</div>';
-    }else if(ds.dayRating==='AVOID'){
-      document.getElementById('tpW').innerHTML='<div class="tp-c" style="background:linear-gradient(135deg,#8a3030,#b04040);cursor:pointer" onclick="openSpot('+best.i+')"><div class="tp-l">⚠️ '+dl.l.toUpperCase()+' — LIMITED OPTIONS</div><div class="tp-n">Best available: '+best.s.n+'</div><div class="tp-d">'+ds.dayDesc+' Check conditions carefully.</div></div>';
-    }else{
-      var tpSt=ds.dayRating==='CAUTION'?' style="background:linear-gradient(135deg,#8a5600,#b07000)"':'';
-      var tpIc=ds.dayRating==='GOOD'?'✅':'⚠️';
-      document.getElementById('tpW').innerHTML='<div class="tp-c"'+tpSt+' onclick="openSpot('+best.i+')"><div class="tp-l">'+tpIc+' TOP PICK '+dl.l.toUpperCase()+'</div><div class="tp-n">'+best.s.n+'</div><div class="tp-d">'+ds.dayDesc+' Best window: '+ds.bestWindow+'.</div></div>';
-    }
+  var pick=topPick(items,hDay),dl=dayLabels()[hDay];
+  var banner=document.getElementById('tpW');
+  if(pick){
+    var best=pick.item,ds=pick.summary;
+    var tpSt=ds.dayRating==='CAUTION'?' style="background:linear-gradient(135deg,#8a5600,#b07000)"':'';
+    banner.innerHTML='<div class="tp-c"'+tpSt+' onclick="openSpot('+best.i+')"><div class="tp-l">TOP PICK '+dl.l.toUpperCase()+'</div><div class="tp-n">'+best.s.n+'</div><div class="tp-d">'+ds.dayDesc+' Forecast window: '+ds.bestWindow+'. Check official tides and Safeswim.</div></div>';
+  }else{
+    banner.innerHTML='<div class="dn-c" role="status">No reliable top pick: no consecutive favourable window with complete, fresh data in the remaining forecast periods. Check another forecast before paddling.</div>';
   }
-  g.innerHTML=items.map(function(it){return buildCardHTML(it.s,it.i,hDay,cTS[it.i]!=null?cTS[it.i]:2,'home')}).join('');
+  g.innerHTML=items.map(function(it){return buildCardHTML(it.s,it.i,hDay,cTS[it.i],'home')}).join('');
 }
 
 function renderDetail(){
-  var si=cur,s=SPOTS[si],fcs=getForecast(si,dDay);
+  var si=cur,s=SPOTS[si],fcs=getForecast(si,dDay,WINDOW_HOURS);
   if(!fcs){
     document.getElementById('dH').innerHTML='<h1>'+s.n+'</h1><div class="sub">Forecast unavailable — check another forecast before paddling.</div>';
     ['dSum','dMet','fB'].forEach(function(id){document.getElementById(id).innerHTML=''});
     return;
   }
-  var ds=buildDaySummary(fcs),mid=fcs[2];
+  var ds=buildDaySummary(fcs),mid=fcs[defaultSlot(fcs)];
   rDT('dDT',dDay,'selDD');
   var rtI=ds.dayRating==='GOOD'?'✅':ds.dayRating==='CAUTION'?'⚠️':'🚫';
   document.getElementById('dH').innerHTML='<h1>'+s.n+'</h1><div class="sub">'+s.t+(s.exposed?' · ⚡ Exposed coast':'')+(s.lake?' · 🌋 Freshwater lake':'')+'</div><div class="dh-rt '+ds.dayRating+'">'+rtI+' '+ds.dayRating+' — '+ds.dayDesc+'</div>';
   var mapEl=document.getElementById('mapActions');if(mapEl)mapEl.innerHTML=mapActionsHTML(s);
   var tide=tideAdviceForSpot(s);
-  document.getElementById('dSum').innerHTML='<h3 style="font-family:\'DM Sans\',sans-serif;font-size:15px;font-weight:600;margin-bottom:4px">📊 Day Assessment — '+dayLabels()[dDay].l+' · '+(skillLevel==='intermediate'?'Intermediate':'Beginner')+'</h3><div class="ds-row">'+fcs.map(function(f){return'<div class="ds-item '+f.rating+'"><strong>'+f.time+'</strong>'+f.rating+'</div>'}).join('')+'</div><div class="ds-why"><strong>Best wind window:</strong> '+ds.bestWindow+'<br><strong>Tide guidance:</strong> '+tide.best+' — '+tide.risk+'<br><strong>Limiting factors:</strong> '+(ds.allFactors.slice(0,4).join('; ')||'None — conditions suitable')+'</div><div class="ds-conf">Confidence: '+ds.confidence+'</div>';
-  document.getElementById('dMet').innerHTML='<div class="dc"><div class="dc-i">💨</div><div class="dc-v">'+metric(mid.ws,' kt')+'</div><div class="dc-l">Wind</div><div class="dc-s">Gusts '+metric(mid.gs,' kt')+'</div></div><div class="dc"><div class="dc-i">🧭</div><div class="dc-v">'+mid.dirStr+'</div><div class="dc-l">Direction</div><div class="dc-s">'+metric(mid.wdir,'°')+' · '+mid.windType+'</div></div><div class="dc"><div class="dc-i">🌊</div><div class="dc-v">'+tide.label+'</div><div class="dc-l">Tide</div><div class="dc-s">'+tide.best+'</div></div><div class="dc"><div class="dc-i">🌊</div><div class="dc-v">'+(s.lake?'Flat':metric(mid.sh,' m'))+'</div><div class="dc-l">'+(s.lake?'Surface':'Swell')+'</div><div class="dc-s">'+(s.lake?'No swell':metric(mid.sp,'s period'))+'</div></div><div class="dc"><div class="dc-i">🌡️</div><div class="dc-v">'+mid.tmp+'°C</div><div class="dc-l">Air</div><div class="dc-s">'+mid.wcDesc+'</div></div><div class="dc"><div class="dc-i">🌊</div><div class="dc-v">'+(mid.sst!=null?mid.sst+'°C':'—')+'</div><div class="dc-l">Water</div><div class="dc-s">Sea surface</div></div><div class="dc"><div class="dc-i">👁️</div><div class="dc-v">'+(mid.vis?Math.round(mid.vis/1000)+'km':'—')+'</div><div class="dc-l">Visibility</div><div class="dc-s">'+(mid.cc!=null?mid.cc+'% cloud':'')+'</div></div>';
-  document.getElementById('fB').innerHTML=fcs.map(function(f){var gc=f.gs>15?'var(--red)':f.gs>11?'var(--amb)':'var(--text2)';return'<tr><td style="font-weight:600">'+f.time+'</td><td><span class="fw">'+metric(f.ws,' kt')+'</span></td><td><span style="color:'+gc+';font-weight:600">'+metric(f.gs,' kt')+'</span></td><td>'+f.dirStr+'<br><small>'+f.windType+'</small></td><td><span class="fsw">'+(s.lake?'Flat':metric(f.sh,'m'))+'</span></td><td>'+(s.lake?'—':metric(f.sp,'s'))+'</td><td>'+(f.prcp>0?f.prcp+'mm':'—')+' <small>'+f.pp+'%</small></td><td><span class="ftp">'+f.tmp+'°C</span></td><td>'+(f.sst!=null?f.sst+'°C':'—')+'</td><td>'+(f.vis?Math.round(f.vis/1000)+'km':'—')+'</td><td><span class="fb '+f.rating+'">'+f.rating+'</span></td><td style="text-align:left;font-size:11px;color:var(--text2);max-width:200px">'+(f.factors[0]||'OK')+'</td></tr>'}).join('');
+  document.getElementById('dSum').innerHTML='<h3 style="font-family:\'DM Sans\',sans-serif;font-size:15px;font-weight:600;margin-bottom:4px">📊 Remaining Forecast Assessment — '+dayLabels()[dDay].l+' · '+(skillLevel==='intermediate'?'Intermediate':'Beginner')+'</h3><div class="ds-row">'+fcs.map(function(f){return'<div class="ds-item '+f.rating+'"><strong>'+f.time+'</strong>'+(isUpcoming(f)?f.rating:'Past · '+f.rating)+'</div>'}).join('')+'</div><div class="ds-why"><strong>Best forecast window:</strong> '+ds.bestWindow+'<br><strong>Tide guidance:</strong> '+tide.best+' — '+tide.risk+'<br><strong>Limiting factors:</strong> '+(ds.allFactors.slice(0,4).join('; ')||(ds.hasRemaining?'None identified in the available forecast':'No remaining forecast periods'))+'</div><div class="ds-conf">Confidence: '+ds.confidence+' · Data: '+(ds.dataComplete?'Complete':'Partial, stale or past')+'</div>';
+  document.getElementById('dMet').innerHTML='<div class="data-status">Measurements at '+mid.time+' · '+(isUpcoming(mid)?'Upcoming':'Past')+' · Data: '+mid.dataStatus+'</div><div class="dc"><div class="dc-i">💨</div><div class="dc-v">'+metric(mid.ws,' kt')+'</div><div class="dc-l">Wind</div><div class="dc-s">Gusts '+metric(mid.gs,' kt')+'</div></div><div class="dc"><div class="dc-i">🧭</div><div class="dc-v">'+mid.dirStr+'</div><div class="dc-l">Direction</div><div class="dc-s">'+metric(mid.wdir,'°')+' · '+mid.windType+'</div></div><div class="dc"><div class="dc-i">🌊</div><div class="dc-v">'+tide.label+'</div><div class="dc-l">Tide</div><div class="dc-s">'+tide.best+'</div></div><div class="dc"><div class="dc-i">🌊</div><div class="dc-v">'+(s.lake?'Flat':metric(mid.sh,' m'))+'</div><div class="dc-l">'+(s.lake?'Surface':'Waves')+'</div><div class="dc-s">'+(s.lake?'No swell':metric(mid.sp,'s period'))+'</div></div><div class="dc"><div class="dc-i">🌡️</div><div class="dc-v">'+metric(mid.tmp,'°C')+'</div><div class="dc-l">Air</div><div class="dc-s">'+mid.wcDesc+'</div></div><div class="dc"><div class="dc-i">🌊</div><div class="dc-v">'+(mid.sst!=null?mid.sst+'°C':'—')+'</div><div class="dc-l">Water</div><div class="dc-s">Sea surface</div></div><div class="dc"><div class="dc-i">👁️</div><div class="dc-v">'+(mid.vis==null?'Unavailable':Math.round(mid.vis/1000)+'km')+'</div><div class="dc-l">Visibility</div><div class="dc-s">'+(mid.cc!=null?mid.cc+'% cloud':'')+'</div></div>';
+  document.getElementById('fB').innerHTML=fcs.map(function(f){var gc=f.gs>15?'var(--red)':f.gs>11?'var(--amb)':'var(--text2)';return'<tr><td style="font-weight:600">'+f.time+'</td><td><span class="fw">'+metric(f.ws,' kt')+'</span></td><td><span style="color:'+gc+';font-weight:600">'+metric(f.gs,' kt')+'</span></td><td>'+f.dirStr+'<br><small>'+f.windType+'</small></td><td><span class="fsw">'+(s.lake?'Flat':metric(f.sh,'m'))+'</span></td><td>'+(s.lake?'—':metric(f.sp,'s'))+'</td><td>'+(f.prcp==null?'Unavailable':f.prcp+'mm')+' <small>'+metric(f.pp,'%')+'</small></td><td><span class="ftp">'+metric(f.tmp,'°C')+'</span></td><td>'+(f.sst!=null?f.sst+'°C':'—')+'</td><td>'+(f.vis==null?'Unavailable':Math.round(f.vis/1000)+'km')+'</td><td><span class="fb '+f.rating+'">'+f.rating+'</span></td><td style="text-align:left;font-size:11px;color:var(--text2);max-width:200px">'+(isUpcoming(f)?'':'Past forecast. ')+(f.factors[0]||'OK')+'</td></tr>'}).join('');
   document.getElementById('tC').innerHTML='<h3>📍 Local Tips — '+s.n+'</h3>'+s.tips.map(function(t){return'<div class="ti"><span class="ti-i">'+t.i+'</span><span>'+t.t+'</span></div>'}).join('');
 }
 
@@ -990,7 +1039,7 @@ function renderFavs(){
   var fe=document.getElementById('fEmpty'),fg=document.getElementById('fGrid');
   if(!favSpots.length){fe.style.display='block';fg.innerHTML='';return}
   fe.style.display='none';
-  fg.innerHTML=favSpots.map(function(it){return buildCardHTML(it.s,it.i,fDay,fTS[it.i]!=null?fTS[it.i]:2,'favs')}).join('');
+  fg.innerHTML=favSpots.map(function(it){return buildCardHTML(it.s,it.i,fDay,fTS[it.i],'favs')}).join('');
 }
 
 function showHome(){document.getElementById('hp').classList.remove('hid');document.getElementById('dP').classList.remove('act');cur=null;renderHome();window.scrollTo({top:0,behavior:'smooth'})}
@@ -1005,8 +1054,11 @@ function setSort(s){srt=s;document.querySelectorAll('.sp').forEach(function(p){p
 
 rDT('hDT',0,'selHD');rDT('fDT',0,'selFD');uTime();syncSkillButtons();
 document.getElementById('loadM').style.display='block';
-fetchAll().then(function(){renderHome();setInterval(function(){fetchAll().then(function(){renderCurrentPage()})},15*60*1000)});
-setInterval(uTime,60000);
+refreshForecasts();
+setInterval(refreshForecasts,15*60*1000);
+// Reassess elapsed windows and freshness even when the tab has stayed open.
+setInterval(renderCurrentPage,60000);
+document.addEventListener('visibilitychange',function(){if(!document.hidden)refreshForecasts()});
 </script>
 </body>
 </html>
