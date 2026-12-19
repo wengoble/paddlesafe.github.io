@@ -974,7 +974,7 @@ function buildCardHTML(spot,si,dayIdx,tsOverride,context){
   var ts=tsOverride!=null?tsOverride:(fcs?defaultSlot(fcs):0);
   if(!fcs)return'<div class="cd"><div style="padding:20px;text-align:center;color:var(--text3)">'+spot.n+': '+(ready?'Forecast unavailable — check another forecast before paddling.':'Loading…')+'</div></div>';
   var fc=fcs[ts];
-  return'<div class="cd" onclick="openSpot('+si+')">'+
+  return'<div class="cd" onclick="openSpot('+si+','+dayIdx+')">'+
     '<div class="cd-h"><div><div class="cd-n">'+spot.n+'</div><div class="cd-t">'+spot.t+(spot.exposed?' · ⚡ Exposed':'')+'</div></div>'+favHeart(spot.id)+'</div>'+
     '<div class="rt"><span class="rt-dot '+fc.rating+'"></span><span class="rt-txt '+fc.rating+'">'+(isUpcoming(fc)?fc.rating:'Past · '+fc.rating)+'</span><span style="font-size:12px;color:var(--text3);margin-left:4px">at '+fc.time+'</span></div>'+
     '<div class="rt-why">'+(fc.factors[0]||'Conditions acceptable')+'</div>'+
@@ -1006,7 +1006,7 @@ function renderHome(){
   if(pick){
     var best=pick.item,ds=pick.summary;
     var tpSt=ds.dayRating==='CAUTION'?' style="background:linear-gradient(135deg,#8a5600,#b07000)"':'';
-    banner.innerHTML='<div class="tp-c"'+tpSt+' onclick="openSpot('+best.i+')"><div class="tp-l">TOP PICK '+dl.l.toUpperCase()+'</div><div class="tp-n">'+best.s.n+'</div><div class="tp-d">'+ds.dayDesc+' Forecast window: '+ds.bestWindow+'. Check official tides and Safeswim.</div></div>';
+    banner.innerHTML='<div class="tp-c"'+tpSt+' onclick="openSpot('+best.i+','+hDay+')"><div class="tp-l">TOP PICK '+dl.l.toUpperCase()+'</div><div class="tp-n">'+best.s.n+'</div><div class="tp-d">'+ds.dayDesc+' Forecast window: '+ds.bestWindow+'. Check official tides and Safeswim.</div></div>';
   }else{
     banner.innerHTML='<div class="dn-c" role="status">No reliable top pick: no consecutive favourable window with complete, fresh data in the remaining forecast periods. Check another forecast before paddling.</div>';
   }
@@ -1043,7 +1043,7 @@ function renderFavs(){
 }
 
 function showHome(){document.getElementById('hp').classList.remove('hid');document.getElementById('dP').classList.remove('act');cur=null;renderHome();window.scrollTo({top:0,behavior:'smooth'})}
-function openSpot(i){cur=i;dDay=hDay;document.getElementById('hp').classList.add('hid');document.getElementById('dP').classList.add('act');if(activePage!=='home')navTo('home');renderDetail();window.scrollTo({top:0,behavior:'smooth'})}
+function openSpot(i,day){cur=i;dDay=day;document.getElementById('hp').classList.add('hid');document.getElementById('dP').classList.add('act');if(activePage!=='home')navTo('home');renderDetail();window.scrollTo({top:0,behavior:'smooth'})}
 function selHD(d){hDay=d;cTS={};renderHome()}
 function selDD(d){dDay=d;renderDetail()}
 function selFD(d){fDay=d;fTS={};renderFavs()}
